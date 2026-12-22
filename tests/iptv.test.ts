@@ -385,10 +385,10 @@ https://example.com/live.m3u8`);
     expect(stripLeadingSymbols('🔥')).toBe('🔥');
     expect(getPresetIconSvg('custom', 14)).toContain('width="14"');
 
-    // Dynamische Fenstergröße (720p vs 1080p) & Grenzwerte
-    expect(getChannelWindowSize(720)).toBe(7);
-    expect(getChannelWindowSize(900)).toBe(8);
-    expect(getChannelWindowSize(1080)).toBe(10);
+    // Dynamische Fenstergröße (720p vs 1080p für große 10-Foot Typografie) & Grenzwerte
+    expect(getChannelWindowSize(720)).toBe(6);
+    expect(getChannelWindowSize(900)).toBe(7);
+    expect(getChannelWindowSize(1080)).toBe(8);
     expect(computeChannelWindow([], 0, 10)).toEqual({ items: [], startIndex: 0, endIndex: 0 });
     expect(computeChannelWindow(channels, 0, 10).items).toHaveLength(1);
 
@@ -663,5 +663,74 @@ https://ex.test/direct.ts`);
     expect(
       await checkStreamOnline('https://ex.test/hanging.m3u8', rawStreamFetch as typeof fetch, 60)
     ).toBe(true);
+  });
+
+  it('bevorzugt Samsung AVPlay (1920x1080 DisplayRect) im auto-Modus und fällt bei Fehler auf HTML5/HLS zurück', () => {
+    const statuses: PlayerStatusUpdate[] = [];
+    let rectArgs: number[] = [];
+    let prepareErrorCb: (() => void) | null = null;
+    let listenerErrorCb: ((errType: string) => void) | null = null;
+    let currentAvState = 'NONE';
+    let videoLoadCalls = 0;
+
+    const fakeVideo = {
+      style: { display: '' },
+      muted: false,
+      volume: 1,
+      src: '',
+      paused: false,
+      onloadedmetadata: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      pause: () => undefined,
+      play: () => Promise.resolve(),
+      removeAttribute: () => undefined,
+      load: () => {
+        videoLoadCalls += 1;
+      },
+    } as unknown as HTMLVideoElement;
+
+    (globalThis as any).window = {
+      webapis: {
+        avplay: {
+          open: () => {
+            currentAvState = 'IDLE';
+          },
+          setDisplayRect: (...args: number[]) => {
+            rectArgs = args;
+          },
+          setDisplayMethod: () => undefined,
+          setBufferingParam: () => undefined,
+          setListener: (l: { onerror?: (errType: string) => void }) => {
+            listenerErrorCb = l.onerror ?? null;
+          },
+          prepareAsync: (_ok: () => void, err: () => void) => {
+            prepareErrorCb = err;
+          },
+          getState: () => currentAvState,
+          stop: () => undefined,
+          close: () => {
+            currentAvState = 'NONE';
+          },
+        },
+      },
+    };
+
+    try {
+      const player = new HybridTvPlayer(fakeVideo, null, (s) => statuses.push(s));
+      player.play('https://example.com/live.m3u8');
+      expect(rectArgs).toEqual([0, 0, 1920, 1080]);
+      expect(statuses[statuses.length - 1]?.activeEngine).toBe('samsung-avplay');
+
+      const loadsBeforeFallback = videoLoadCalls;
+      // Doppelter AVPlay-Fehler (listener.onerror + prepareAsync-err) darf Fallback nur 1x auslösen!
+      const triggerListenerErr = listenerErrorCb as ((e: string) => void) | null;
+      const triggerErr = prepareErrorCb as (() => void) | null;
+      triggerListenerErr?.('PLAYER_ERROR_CONNECTION_FAILED');
+      triggerErr?.();
+      expect(statuses[statuses.length - 1]?.activeEngine).toBe('native-html5');
+      expect(videoLoadCalls).toBe(loadsBeforeFallback + 1);
+    } finally {
+      delete (globalThis as any).window;
+    }
   });
 });

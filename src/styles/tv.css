@@ -48,6 +48,7 @@ body {
   overflow: hidden;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
+  font-size: 17px;
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter',
     'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -375,6 +376,7 @@ html.avplay-active .av-player {
   border-radius: var(--radius-panel);
   overflow: hidden;
   min-height: 0;
+  contain: layout style;
 }
 
 .panel-header {
@@ -517,7 +519,7 @@ html.avplay-active .av-player {
 
 .category-title {
   flex: 1;
-  font-size: 0.95rem;
+  font-size: 1.02rem;
   font-weight: 500;
   letter-spacing: -0.01em;
   white-space: nowrap;
@@ -661,7 +663,7 @@ html.avplay-active .av-player {
 }
 
 .channel-name {
-  font-size: 0.98rem;
+  font-size: 1.06rem;
   font-weight: 600;
   letter-spacing: -0.012em;
   white-space: nowrap;
@@ -715,7 +717,7 @@ html.avplay-active .av-player {
 }
 
 .channel-sub-line {
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 400;
   color: var(--text-secondary);
   margin-top: 2px;
@@ -1345,19 +1347,103 @@ kbd {
   }
 }
 
-/* 10-Foot 1080p Smart-TV Typography Boost */
-@media (min-width: 1680px) and (min-height: 960px) {
+/* 10-Foot 1080p Smart-TV Typography Boost (sehr gut lesbar aus 3m Sofa-Abstand) */
+@media (min-width: 1600px) and (min-height: 900px) {
   html {
-    font-size: 18px;
+    font-size: 22px;
   }
 
   .tv-overlay-shell {
     padding: 24px 36px 20px;
   }
 
-  .channel-row {
-    padding: 10px 14px;
+  .tv-main-grid {
+    grid-template-columns: 330px 580px 1fr;
   }
+
+  .channel-row {
+    grid-template-columns: minmax(48px, auto) 56px 1fr 40px;
+    padding: 11px 14px;
+  }
+
+  .channel-logo-box {
+    width: 56px;
+    height: 40px;
+  }
+
+  .category-row {
+    padding: 11px 14px;
+  }
+
+  .preset-pill {
+    font-size: 0.92rem;
+    padding: 8px 15px;
+  }
+
+  .now-playing-card {
+    width: 520px;
+    padding: 22px 24px;
+  }
+
+  .np-channel-name {
+    font-size: 1.45rem;
+  }
+
+  .osd-name {
+    font-size: 1.55rem;
+  }
+}
+
+/* 60 FPS Smart-TV Hardware Performance Mode (Samsung Tizen, Android TV, Fire TV):
+   Entfernt teure Echtzeit-backdrop-filter-Blur-Passes über Live-Video für butterweiche Navigation */
+html.tv-device .glass-surface,
+html.tv-device .tv-top-bar,
+html.tv-device .tv-footer-bar,
+html.tv-device .numeric-osd,
+html.tv-device .fullscreen-osd-banner,
+html.tv-device .modal-backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.tv-device .glass-surface,
+html.tv-device .tv-top-bar {
+  background: linear-gradient(180deg, rgba(24, 27, 34, 0.9) 0%, rgba(14, 16, 22, 0.93) 100%);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+html.tv-device .tv-footer-bar {
+  background: rgba(12, 14, 20, 0.88);
+}
+
+html.tv-device .numeric-osd,
+html.tv-device .fullscreen-osd-banner {
+  background: rgba(14, 16, 22, 0.94);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+}
+
+html.tv-device .modal-backdrop {
+  background: rgba(0, 0, 0, 0.78);
+}
+
+html.tv-device .preset-pill,
+html.tv-device .category-row,
+html.tv-device .channel-row,
+html.tv-device .action-btn,
+html.tv-device .modal-btn {
+  transition: transform 0.1s ease-out, background-color 0.1s ease-out, color 0.1s ease-out;
+}
+
+html.tv-device .preset-pill.is-focused,
+html.tv-device .category-row.is-focused,
+html.tv-device .channel-row.is-focused,
+html.tv-device .modal-btn.is-focused {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+}
+
+html.tv-device .live-dot,
+html.tv-device .status-playing .status-dot {
+  animation: none;
 }
 
 /* 720p / Compact Height Safety (Zero Vertical Clipping) */

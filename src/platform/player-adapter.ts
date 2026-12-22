@@ -68,12 +68,19 @@ export class HybridTvPlayer {
     const win = typeof window !== 'undefined' ? (window as any) : ({} as any);
     const hasAvPlay = Boolean(win.webapis?.avplay);
 
+    // Auf echtem Samsung Tizen TV im 'auto'-Modus zuerst den nativen Hardware-Decoder (AVPlay) nutzen:
+    // entlastet die TV-CPU massiv und macht die UI-Navigation deutlich flüssiger, mit automatischem HLS.js-Fallback.
     if (this.engineMode === 'avplay') {
-      this.playWithSamsungAvPlay(url, sessionId);
+      this.playWithSamsungAvPlay(url, sessionId, false);
       return;
     }
 
-    this.playWithHtml5Hls(url, hasAvPlay && this.engineMode === 'auto', sessionId);
+    if (this.engineMode === 'auto' && hasAvPlay) {
+      this.playWithSamsungAvPlay(url, sessionId, true);
+      return;
+    }
+
+    this.playWithHtml5Hls(url, false, sessionId);
   }
 
   public unmute(): void {
@@ -264,7 +271,11 @@ export class HybridTvPlayer {
     };
   }
 
-  private playWithSamsungAvPlay(url: string, sessionId: number = this.playSessionId): void {
+  private playWithSamsungAvPlay(
+    url: string,
+    sessionId: number = this.playSessionId,
+    allowHlsFallback: boolean = false
+  ): void {
     const win = typeof window !== 'undefined' ? (window as any) : ({} as any);
     const avplay = win.webapis?.avplay;
 
@@ -292,16 +303,37 @@ export class HybridTvPlayer {
       message: 'Starte Samsung AVPlay Hardware-Decoder...',
     });
 
-    try {
-      const displayWidth = Math.max(1, Number(win.innerWidth) || 1920);
-      const displayHeight = Math.max(1, Number(win.innerHeight) || 1080);
+    let fallbackHandled = false;
+    const fallbackOrError = (message: string) => {
+      if (fallbackHandled || sessionId !== this.playSessionId || !this.usingAvPlay) return;
+      fallbackHandled = true;
+      if (allowHlsFallback) {
+        this.stopInternal();
+        this.playWithHtml5Hls(url, false, sessionId);
+        return;
+      }
+      this.emitStatus({
+        status: 'error',
+        activeEngine: 'samsung-avplay',
+        message,
+      });
+    };
 
+    try {
       avplay.open(url);
-      avplay.setDisplayRect(0, 0, displayWidth, displayHeight);
+      // Samsung Tizen AVPlay nutzt immer 1920x1080 Basiskoordinaten (auch auf 4K UHD TVs)
+      avplay.setDisplayRect(0, 0, 1920, 1080);
       avplay.setDisplayMethod('PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO');
+      try {
+        if (typeof avplay.setBufferingParam === 'function') {
+          avplay.setBufferingParam('PLAYER_BUFFER_FOR_PLAY', 'PLAYER_BUFFER_SIZE_IN_SECOND', 1);
+        }
+      } catch (err) {
+        void err;
+      }
       avplay.setListener({
         onbufferingstart: () => {
-          if (sessionId !== this.playSessionId) return;
+          if (sessionId !== this.playSessionId || !this.usingAvPlay) return;
           this.emitStatus({
             status: 'loading',
             activeEngine: 'samsung-avplay',
@@ -309,46 +341,36 @@ export class HybridTvPlayer {
           });
         },
         onbufferingcomplete: () => {
-          if (sessionId !== this.playSessionId) return;
+          if (sessionId !== this.playSessionId || !this.usingAvPlay) return;
           this.emitStatus({
             status: 'playing',
             activeEngine: 'samsung-avplay',
           });
         },
         onerror: (errType: string) => {
-          if (sessionId !== this.playSessionId) return;
-          this.emitStatus({
-            status: 'error',
-            activeEngine: 'samsung-avplay',
-            message: `AVPlay Fehler: ${errType}`,
-          });
+          fallbackOrError(`AVPlay Fehler: ${errType}`);
         },
       });
 
       avplay.prepareAsync(
         () => {
-          if (sessionId !== this.playSessionId) return;
-          avplay.play();
-          this.emitStatus({
-            status: 'playing',
-            activeEngine: 'samsung-avplay',
-          });
+          if (sessionId !== this.playSessionId || !this.usingAvPlay) return;
+          try {
+            avplay.play();
+            this.emitStatus({
+              status: 'playing',
+              activeEngine: 'samsung-avplay',
+            });
+          } catch (err) {
+            fallbackOrError(`AVPlay Play-Fehler: ${err instanceof Error ? err.message : String(err)}`);
+          }
         },
         () => {
-          if (sessionId !== this.playSessionId) return;
-          this.emitStatus({
-            status: 'error',
-            activeEngine: 'samsung-avplay',
-            message: 'Stream ist offline oder wird nicht unterstützt.',
-          });
+          fallbackOrError('Stream ist offline oder wird nicht unterstützt.');
         }
       );
     } catch (err) {
-      this.emitStatus({
-        status: 'error',
-        activeEngine: 'samsung-avplay',
-        message: `AVPlay Ausnahme: ${err instanceof Error ? err.message : String(err)}`,
-      });
+      fallbackOrError(`AVPlay Ausnahme: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

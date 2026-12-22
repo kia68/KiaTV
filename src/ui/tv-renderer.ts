@@ -10,11 +10,11 @@ import {
   UI_ICONS,
 } from './icons';
 
-const VISIBLE_CHANNEL_WINDOW = 10; // Standard-Fenster für 1080p TVs (60fps Performance)
+const VISIBLE_CHANNEL_WINDOW = 8; // Optimales Fenster für große, gut lesbare 10-Foot TV-Typografie (1080p)
 
 export function getChannelWindowSize(viewportHeight: number = 1080): number {
-  if (viewportHeight <= 760) return 7;
-  if (viewportHeight <= 900) return 8;
+  if (viewportHeight <= 760) return 6;
+  if (viewportHeight <= 950) return 7;
   return VISIBLE_CHANNEL_WINDOW;
 }
 
@@ -97,70 +97,17 @@ export function computeChannelWindow(
   };
 }
 
-export function renderTvAppHtml(
+export function renderChannelsListHtml(
   state: TvAppState,
-  platformInfo: PlatformInfo,
-  playerStatus: PlayerStatusUpdate,
-  engineMode: PlayerEngineMode,
-  showOsdBanner: boolean,
-  clockText: string,
-  channelWindowSize: number = getChannelWindowSize(
-    typeof window !== 'undefined' ? window.innerHeight : 1080
-  )
-): string {
-  const activeChannel = state.activeChannel;
-  const activeCatDef = activeChannel
-    ? CATEGORY_DEFINITIONS[activeChannel.category] ?? { name: activeChannel.category, icon: '' }
-    : { name: 'Keine Auswahl', icon: '' };
-  const activeCatLabel = activeChannel
-    ? getCategoryLabel(activeChannel.category, activeCatDef.name)
-    : 'Keine Auswahl';
-  const activeCatIcon = activeChannel ? getCategoryIconSvg(activeChannel.category, 14) : '';
-
-  const presetsHtml = PLAYLIST_PRESETS.map((preset, idx) => {
-    const isFocused = state.focusZone === 'presets' && state.focusedPresetIndex === idx;
-    const isActive = state.activePresetId === preset.id;
-    const label = getPresetLabel(preset.id, preset.name);
-    return `
-      <button
-        type="button"
-        class="preset-pill ${isActive ? 'is-active' : ''} ${isFocused ? 'is-focused' : ''}"
-        data-action="select-preset"
-        data-preset-index="${idx}"
-        title="${escapeHtml(stripLeadingSymbols(preset.name))}"
-      >
-        <span class="preset-icon">${getPresetIconSvg(preset.id, 14)}</span>
-        <span class="preset-name">${escapeHtml(label)}</span>
-      </button>
-    `;
-  }).join('');
-
-  const categoriesHtml = state.categories
-    .map((cat, idx) => {
-      const isFocused = state.focusZone === 'categories' && state.focusedCategoryIndex === idx;
-      const isActive = state.activeCategoryId === cat.id;
-      const label = getCategoryLabel(cat.id, cat.name);
-      return `
-        <div
-          class="category-row ${isActive ? 'is-active' : ''} ${isFocused ? 'is-focused' : ''}"
-          data-action="select-category"
-          data-category-index="${idx}"
-        >
-          <span class="category-icon">${getCategoryIconSvg(cat.id, 17)}</span>
-          <span class="category-title">${escapeHtml(label)}</span>
-          <span class="category-count">${cat.count}</span>
-        </div>
-      `;
-    })
-    .join('');
-
+  channelWindowSize: number
+): { html: string; rangeText: string; startIndex: number; endIndex: number } {
   const { items: visibleChannels, startIndex, endIndex } = computeChannelWindow(
     state.filteredChannels,
     state.focusedChannelIndex,
     channelWindowSize
   );
 
-  const channelsHtml =
+  const html =
     visibleChannels.length === 0
       ? `<div class="empty-channels">
           <div class="empty-icon">${UI_ICONS.empty()}</div>
@@ -223,6 +170,76 @@ export function renderTvAppHtml(
             `;
           })
           .join('');
+
+  const rangeText =
+    state.filteredChannels.length > 0
+      ? `${startIndex + 1}–${endIndex} / ${state.filteredChannels.length}`
+      : '0';
+
+  return { html, rangeText, startIndex, endIndex };
+}
+
+export function renderTvAppHtml(
+  state: TvAppState,
+  platformInfo: PlatformInfo,
+  playerStatus: PlayerStatusUpdate,
+  engineMode: PlayerEngineMode,
+  showOsdBanner: boolean,
+  clockText: string,
+  channelWindowSize: number = getChannelWindowSize(
+    typeof window !== 'undefined' ? window.innerHeight : 1080
+  )
+): string {
+  const activeChannel = state.activeChannel;
+  const activeCatDef = activeChannel
+    ? CATEGORY_DEFINITIONS[activeChannel.category] ?? { name: activeChannel.category, icon: '' }
+    : { name: 'Keine Auswahl', icon: '' };
+  const activeCatLabel = activeChannel
+    ? getCategoryLabel(activeChannel.category, activeCatDef.name)
+    : 'Keine Auswahl';
+  const activeCatIcon = activeChannel ? getCategoryIconSvg(activeChannel.category, 14) : '';
+
+  const presetsHtml = PLAYLIST_PRESETS.map((preset, idx) => {
+    const isFocused = state.focusZone === 'presets' && state.focusedPresetIndex === idx;
+    const isActive = state.activePresetId === preset.id;
+    const label = getPresetLabel(preset.id, preset.name);
+    return `
+      <button
+        type="button"
+        class="preset-pill ${isActive ? 'is-active' : ''} ${isFocused ? 'is-focused' : ''}"
+        data-action="select-preset"
+        data-preset-index="${idx}"
+        title="${escapeHtml(stripLeadingSymbols(preset.name))}"
+      >
+        <span class="preset-icon">${getPresetIconSvg(preset.id, 14)}</span>
+        <span class="preset-name">${escapeHtml(label)}</span>
+      </button>
+    `;
+  }).join('');
+
+  const categoriesHtml = state.categories
+    .map((cat, idx) => {
+      const isFocused = state.focusZone === 'categories' && state.focusedCategoryIndex === idx;
+      const isActive = state.activeCategoryId === cat.id;
+      const label = getCategoryLabel(cat.id, cat.name);
+      return `
+        <div
+          class="category-row ${isActive ? 'is-active' : ''} ${isFocused ? 'is-focused' : ''}"
+          data-action="select-category"
+          data-category-index="${idx}"
+        >
+          <span class="category-icon">${getCategoryIconSvg(cat.id, 17)}</span>
+          <span class="category-title">${escapeHtml(label)}</span>
+          <span class="category-count">${cat.count}</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  const { html: channelsHtml, rangeText: channelsRangeText } = renderChannelsListHtml(
+    state,
+    channelWindowSize
+  );
 
   const statusBadgeClass =
     playerStatus.status === 'playing'
@@ -346,13 +363,7 @@ export function renderTvAppHtml(
                     >${escapeHtml(onlineFilterLabel)}</button>`
                   : ''
               }
-              <span class="panel-meta">
-                ${
-                  state.filteredChannels.length > 0
-                    ? `${startIndex + 1}–${endIndex} / ${state.filteredChannels.length}`
-                    : '0'
-                }
-              </span>
+              <span class="panel-meta">${channelsRangeText}</span>
             </div>
           </div>
           <div class="channels-list">
