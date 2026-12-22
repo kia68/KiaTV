@@ -1,4 +1,4 @@
-# 📺 FreeTV IPTV — Samsung Tizen TV & Android TV / Fire TV
+# 📺 KiaTV — Samsung Tizen TV & Android TV / Fire TV
 
 Eine moderne, performante und werbefreie Cross-Platform Smart-TV IPTV-Applikation für **Samsung Tizen TV** (`.wgt`), **Android TV / Google TV / Amazon Fire TV** (`.apk`) sowie moderne Webbrowser.
 
@@ -103,11 +103,11 @@ Samsung Smart TVs (Tizen OS) besitzen eine eingebaute Funktion, Widgets von eine
    ```text
    userwidget
    ```
-3. Baue das Widget-Paket oder kopiere die generierte Datei `FreeTV_IPTV.wgt` (oder den Inhalt des `dist/`-Ordners als ZIP mit Endung `.wgt`) in diesen Ordner:
+3. Baue das Widget-Paket oder kopiere die generierte Datei `KiaTV.wgt` (oder den Inhalt des `dist/`-Ordners als ZIP mit Endung `.wgt`) in diesen Ordner:
    ```text
    USB-Stick (FAT32)
    └── userwidget/
-       └── FreeTV_IPTV.wgt
+       └── KiaTV.wgt
    ```
 
 ### Am Samsung TV ausführen:
@@ -219,7 +219,7 @@ npm run build
 # 2. Mit deinem Samsung-Profil als .wgt paketieren
 tizen package -t wgt -s MySamsungProfile -- ./dist
 ```
-Im Projektordner entsteht die signierte Datei `FreeTV_IPTV.wgt` (bzw. `samsung-tizen-iptv.wgt`).
+Im Projektordner entsteht die signierte Datei `KiaTV.wgt` (bzw. `samsung-tizen-iptv.wgt`).
 
 ---
 
@@ -228,7 +228,7 @@ Im Projektordner entsteht die signierte Datei `FreeTV_IPTV.wgt` (bzw. `samsung-t
 Installiere das Paket direkt auf dem Fernseher (`<DEVICE>` durch den Namen aus `sdb devices` ersetzen):
 ```bash
 # Installation auf dem TV
-tizen install -n FreeTV_IPTV.wgt -t UE55TU8079
+tizen install -n KiaTV.wgt -t UE55TU8079
 
 # App direkt auf dem TV starten
 tizen run -p FreeIptv01.SamsungFreeIptv -t UE55TU8079

@@ -14,14 +14,26 @@ import {
   BUILTIN_STARTER_M3U,
 } from '../src/iptv/presets';
 import {
+  checkStreamOnline,
+  clearStreamCheckCache,
+  runBatchStreamCheck,
+  setCachedStreamStatus,
+} from '../src/iptv/stream-checker';
+import {
   createInitialTvState,
   recomputeDerivedData,
   reduceTvAction,
 } from '../src/navigation/tv-state';
 import { detectPlatform } from '../src/platform/detect';
 import { extractDigitFromAction, mapKeyEventToAction } from '../src/platform/input-adapter';
-import { HybridTvPlayer } from '../src/platform/player-adapter';
-import { computeChannelWindow, escapeHtml } from '../src/ui/tv-renderer';
+import { HybridTvPlayer, PlayerStatusUpdate } from '../src/platform/player-adapter';
+import { getPresetIconSvg, stripLeadingSymbols } from '../src/ui/icons';
+import {
+  computeChannelWindow,
+  escapeHtml,
+  getChannelWindowSize,
+  renderTvAppHtml,
+} from '../src/ui/tv-renderer';
 
 describe('M3U Parser & Kategorisierung', () => {
   it('parst das eingebaute Starter-M3U fehlerfrei in kategorisierte Sender', () => {
@@ -76,9 +88,11 @@ describe('M3U Parser & Kategorisierung', () => {
     expect(normalizeCategory('', 'Pluto TV Horror Cinema')).toBe('FilmeSerien');
   });
 
-  it('parst das eingebaute Movies-Starter-M3U fehlerfrei mit Kategorie FilmeSerien', () => {
+  it('parst das eingebaute Movies-Starter-M3U fehlerfrei ohne URL-Duplikate mit Kategorie FilmeSerien', () => {
+    const extinfCount = (BUILTIN_MOVIES_STARTER_M3U.match(/^#EXTINF:/gm) ?? []).length;
     const channels = parseM3uPlaylist(BUILTIN_MOVIES_STARTER_M3U);
-    expect(channels.length).toBeGreaterThanOrEqual(15);
+    expect(channels.length).toBe(extinfCount);
+    expect(channels.length).toBeGreaterThanOrEqual(18);
     expect(channels.every((c) => c.category === 'FilmeSerien')).toBe(true);
     expect(channels.every((c) => /^https?:\/\//.test(c.url))).toBe(true);
   });
@@ -195,6 +209,22 @@ https://example.com/ar1.m3u8`);
     const res = await loadChannelsForPreset('dach-smart', '', failingFetch as unknown as typeof fetch);
     expect(res.loadedRemoteCount).toBe(0);
     expect(res.sourceLabel).toContain('Offline-Starter aktiv');
+    expect(res.channels.length).toBeGreaterThanOrEqual(20);
+  });
+
+  it('lehnt ungültige Custom-M3U URL-Schemata (file://, javascript:) sicher ab', async () => {
+    let fetchCalled = false;
+    const spyFetch = async () => {
+      fetchCalled = true;
+      return new Response('');
+    };
+    const res = await loadChannelsForPreset(
+      'custom',
+      'file:///etc/passwd',
+      spyFetch as unknown as typeof fetch
+    );
+    expect(fetchCalled).toBe(false);
+    expect(res.sourceLabel).toContain('nur http:// oder https://');
     expect(res.channels.length).toBeGreaterThanOrEqual(20);
   });
 });
@@ -324,5 +354,314 @@ describe('Plattform-Erkennung & 2D TV-Navigation State Machine', () => {
     player.unmute();
     expect(fakeVideo.muted).toBe(false);
     expect(fakeVideo.volume).toBe(1);
+  });
+
+  it('rendert das einheitliche Apple-TV-Glass-UI mit SVG-Icons, ohne Emojis und XSS-sicher', () => {
+    expect(stripLeadingSymbols('🇩🇪 DACH & Top Free-TV')).toBe('DACH & Top Free-TV');
+    expect(stripLeadingSymbols('📰⚽ News, Sport & Musik')).toBe('News, Sport & Musik');
+    expect(stripLeadingSymbols('18+ Sender')).toBe('18+ Sender');
+
+    const channels = parseM3uPlaylist(`#EXTM3U
+#EXTINF:-1 group-title="News",<img src=x onerror=alert(1)> فارسی TV
+https://example.com/live.m3u8`);
+    const state = createInitialTvState(channels, new Set(), []);
+    const html = renderTvAppHtml(
+      state,
+      { platform: 'tizen', label: 'Samsung Tizen TV', supportsAvPlay: true, supportsAndroidBridge: false },
+      { status: 'playing', activeEngine: 'hls.js' },
+      'auto',
+      false,
+      '17:30'
+    );
+
+    expect(html).toContain('KiaTV');
+    expect(html).not.toContain('FreeTV');
+    expect(html).toContain('<svg class="tv-icon');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).not.toContain('<img src=x onerror=alert(1)>');
+    expect(html).toContain('Iran / Farsi');
+    expect(html).not.toContain('🇩🇪');
+    expect(html).not.toContain('📺');
+    expect(stripLeadingSymbols('🔥')).toBe('🔥');
+    expect(getPresetIconSvg('custom', 14)).toContain('width="14"');
+
+    // Dynamische Fenstergröße (720p vs 1080p) & Grenzwerte
+    expect(getChannelWindowSize(720)).toBe(7);
+    expect(getChannelWindowSize(900)).toBe(8);
+    expect(getChannelWindowSize(1080)).toBe(10);
+    expect(computeChannelWindow([], 0, 10)).toEqual({ items: [], startIndex: 0, endIndex: 0 });
+    expect(computeChannelWindow(channels, 0, 10).items).toHaveLength(1);
+
+    // Defense-in-Depth für Logo-URL, playlistStatusText & Modal-XSS
+    channels[0].logo = 'javascript:alert(1)';
+    state.playlistStatusText = 'DACH (Offline-Starter aktiv)';
+    state.searchQuery = '"><script>x()</script>';
+    state.focusZone = 'custom-url-modal';
+    state.customM3uUrl = '" onmouseover="alert(1)';
+    const modalHtml = renderTvAppHtml(
+      state,
+      { platform: 'browser', label: 'Web', supportsAvPlay: false, supportsAndroidBridge: false },
+      { status: 'error', activeEngine: 'hls.js', message: '<b>Err</b>' },
+      'auto',
+      false,
+      '17:35',
+      7
+    );
+    expect(modalHtml).not.toContain('javascript:alert(1)');
+    expect(modalHtml).toContain('Offline-Starter aktiv');
+    expect(modalHtml).toContain('&quot;&gt;&lt;script&gt;x()&lt;/script&gt;');
+    expect(modalHtml).toContain('&lt;b&gt;Err&lt;/b&gt;');
+  });
+
+  it('behandelt Audio-Fehler (AbortError vs NotAllowedError vs NotSupportedError), unmute() & AVPlay IDLE-close korrekt', async () => {
+    const statuses: PlayerStatusUpdate[] = [];
+    let playCallCount = 0;
+
+    const fakeVideo = {
+      style: { display: '' },
+      muted: false,
+      volume: 1,
+      src: '',
+      paused: false,
+      onloadedmetadata: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      pause: () => undefined,
+      removeAttribute: () => undefined,
+      load: () => undefined,
+      play: () => {
+        playCallCount += 1;
+        if (playCallCount === 1) {
+          const err = new Error('Autoplay blocked');
+          err.name = 'NotAllowedError';
+          return Promise.reject(err);
+        }
+        if (playCallCount === 2) {
+          return Promise.resolve();
+        }
+        if (playCallCount === 3) {
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          return Promise.reject(err);
+        }
+        const err = new Error('Unsupported');
+        err.name = 'NotSupportedError';
+        return Promise.reject(err);
+      },
+    } as unknown as HTMLVideoElement;
+
+    const player = new HybridTvPlayer(fakeVideo, null, (s) => statuses.push(s));
+
+    // 1) NotAllowedError -> stumm neu starten, dann unmute() räumt Banner auf
+    player.play('https://example.com/ch1.m3u8');
+    fakeVideo.onloadedmetadata?.({} as Event);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fakeVideo.muted).toBe(true);
+    expect(statuses[statuses.length - 1]?.message).toContain('Autoplay stummgeschaltet');
+
+    player.unmute();
+    expect(fakeVideo.muted).toBe(false);
+    expect(statuses[statuses.length - 1]?.status).toBe('playing');
+    expect(statuses[statuses.length - 1]?.message).toBeUndefined();
+
+    // 2) AbortError -> darf NICHT stummschalten
+    player.play('https://example.com/ch2.m3u8');
+    fakeVideo.onloadedmetadata?.({} as Event);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fakeVideo.muted).toBe(false);
+
+    // 3) NotSupportedError -> kein Stummschalten, sondern sauberer Fehlerstatus
+    player.play('https://example.com/ch3.m3u8');
+    fakeVideo.onloadedmetadata?.({} as Event);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fakeVideo.muted).toBe(false);
+    expect(statuses[statuses.length - 1]?.status).toBe('error');
+
+    // 4) AVPlay State IDLE muss bei stopInternal() trotzdem close() aufrufen
+    let closeCalls = 0;
+    let stopCalls = 0;
+    (globalThis as any).window = {
+      innerWidth: 1280,
+      innerHeight: 720,
+      webapis: {
+        avplay: {
+          getState: () => 'IDLE',
+          stop: () => {
+            stopCalls += 1;
+          },
+          close: () => {
+            closeCalls += 1;
+          },
+        },
+      },
+    };
+    try {
+      player.stop();
+      expect(stopCalls).toBe(0);
+      expect(closeCalls).toBe(1);
+    } finally {
+      delete (globalThis as any).window;
+    }
+  });
+
+  it('isoliert Modals vor Zapping/Tasten, verhindert Exit-LEFT-Wrap und vermeidet 2-Sender-Schleife in recent', () => {
+    const channels = parseM3uPlaylist(BUILTIN_STARTER_M3U);
+    const state = createInitialTvState(channels, new Set(), [channels[0].url, channels[1].url]);
+
+    // Exit-Modal: zweimal LEFT bleibt sicher auf "Weiter fernsehen" (false)
+    state.focusZone = 'exit-modal';
+    state.exitModalConfirmFocused = false;
+    reduceTvAction(state, 'LEFT');
+    expect(state.exitModalConfirmFocused).toBe(false);
+    expect(reduceTvAction(state, 'CHANNEL_UP').playChannel).toBeUndefined();
+    expect(reduceTvAction(state, 'STOP').stopPlayback).toBeUndefined();
+
+    // Recent-Kategorie: CH+ zappt über allChannels (kein 2-Sender-Ping-Pong)
+    state.focusZone = 'channels';
+    state.activeCategoryId = 'recent';
+    state.activeChannel = channels[0];
+    recomputeDerivedData(state);
+    const first = reduceTvAction(state, 'CHANNEL_UP');
+    expect(first.playChannel?.url).toBe(channels[1].url);
+    const second = reduceTvAction(state, 'CHANNEL_UP');
+    expect(second.playChannel?.url).toBe(channels[2].url);
+
+    // STOP-Taste liefert stopPlayback Effekt
+    expect(reduceTvAction(state, 'STOP').stopPlayback).toBe(true);
+  });
+
+  it('erkennt tote/leere Streams zuverlässig und blendet Offline-Sender dynamisch aus', async () => {
+    clearStreamCheckCache();
+
+    const mockFetch = async (url: string) => {
+      if (url.includes('live.m3u8')) {
+        return new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1200000\nchunk.m3u8', {
+          status: 200,
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        });
+      }
+      if (url.includes('empty.m3u8')) {
+        return new Response('#EXTM3U\n', {
+          status: 200,
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        });
+      }
+      if (url.includes('html.m3u8')) {
+        return new Response('<html>404 Not Found</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      if (url.includes('direct.ts')) {
+        return new Response('', {
+          status: 200,
+          headers: { 'content-type': 'video/mp2t' },
+        });
+      }
+      return new Response('Offline', { status: 404 });
+    };
+
+    expect(await checkStreamOnline('https://ex.test/live.m3u8', mockFetch as typeof fetch)).toBe(true);
+    expect(await checkStreamOnline('https://ex.test/direct.ts', mockFetch as typeof fetch)).toBe(true);
+    expect(await checkStreamOnline('https://ex.test/empty.m3u8', mockFetch as typeof fetch)).toBe(false);
+    expect(await checkStreamOnline('https://ex.test/html.m3u8', mockFetch as typeof fetch)).toBe(false);
+    expect(await checkStreamOnline('https://ex.test/dead.m3u8', mockFetch as typeof fetch)).toBe(false);
+
+    // Batch-Prüfung & Offline-Filterung in State + Zapping
+    const channels = parseM3uPlaylist(`#EXTM3U
+#EXTINF:-1 group-title="News",Live Kanal 1
+https://ex.test/live.m3u8
+#EXTINF:-1 group-title="News",Leeres Manifest
+https://ex.test/empty.m3u8
+#EXTINF:-1 group-title="News",Toter Kanal
+https://ex.test/dead.m3u8
+#EXTINF:-1 group-title="News",Direct Video Kanal
+https://ex.test/direct.ts`);
+
+    const state = createInitialTvState(channels, new Set(), []);
+    const foundOffline: string[] = [];
+    await runBatchStreamCheck(channels, {
+      concurrency: 2,
+      fetchImpl: mockFetch as typeof fetch,
+      isCancelled: () => false,
+      onBatch: ({ newlyOffline }) => {
+        foundOffline.push(...newlyOffline);
+      },
+    });
+
+    expect(foundOffline).toEqual(['https://ex.test/empty.m3u8', 'https://ex.test/dead.m3u8']);
+
+    foundOffline.forEach((u) => state.offlineUrls.add(u));
+    recomputeDerivedData(state);
+
+    expect(state.filteredChannels.map((c) => c.name)).toEqual([
+      'Live Kanal 1',
+      'Direct Video Kanal',
+    ]);
+    expect(state.categories[0].count).toBe(2);
+
+    // CH+ überspringt automatisch die Offline-Sender
+    state.activeChannel = state.filteredChannels[0];
+    const next = reduceTvAction(state, 'CHANNEL_UP');
+    expect(next.playChannel?.name).toBe('Direct Video Kanal');
+
+    // Toggle "Alle inkl. Offline" blendet sie wieder ein
+    state.hideOfflineChannels = false;
+    recomputeDerivedData(state);
+    expect(state.filteredChannels).toHaveLength(4);
+
+    // Sicherheitsnetz: wenn alle Sender als offline markiert sind, darf TV-UI nicht leer hängenbleiben
+    state.hideOfflineChannels = true;
+    channels.forEach((c) => state.offlineUrls.add(c.url));
+    recomputeDerivedData(state);
+    expect(state.hideOfflineChannels).toBe(false);
+    expect(state.filteredChannels).toHaveLength(4);
+  });
+
+  it('schützt vor endlosem application/octet-stream, hängendem Body-Timeout und aktualisiert Cache bei Recovery', async () => {
+    clearStreamCheckCache();
+
+    let octetBodyCanceled = false;
+    const rawStreamFetch = async (url: string) => {
+      if (url.includes('raw-ts')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/octet-stream' }),
+          body: {
+            cancel: () => {
+              octetBodyCanceled = true;
+              return Promise.resolve();
+            },
+          },
+          text: () => {
+            throw new Error('Darf text() bei Raw-Stream niemals aufrufen');
+          },
+        } as unknown as Response;
+      }
+      // Simuliert hängenden Body-Read trotz HTTP 200 Header
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/vnd.apple.mpegurl' }),
+        body: null,
+        text: () => new Promise<string>(() => undefined),
+      } as unknown as Response;
+    };
+
+    expect(
+      await checkStreamOnline('https://ex.test/raw-ts', rawStreamFetch as typeof fetch, 500)
+    ).toBe(true);
+    expect(octetBodyCanceled).toBe(true);
+
+    // Hängender Body-Read muss am Timeout scheitern (kein ewiges Hängen!)
+    expect(
+      await checkStreamOnline('https://ex.test/hanging.m3u8', rawStreamFetch as typeof fetch, 60)
+    ).toBe(false);
+
+    // Recovery via setCachedStreamStatus überschreibt vorheriges false
+    setCachedStreamStatus('https://ex.test/hanging.m3u8', true);
+    expect(
+      await checkStreamOnline('https://ex.test/hanging.m3u8', rawStreamFetch as typeof fetch, 60)
+    ).toBe(true);
   });
 });

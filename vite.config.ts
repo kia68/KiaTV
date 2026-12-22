@@ -13,10 +13,10 @@ function tizenFileProtocolPlugin(): Plugin {
     transformIndexHtml: {
       order: 'post',
       handler(html) {
-        return html
-          .replace(/<script type="module" crossorigin/g, '<script defer')
-          .replace(/<script type="module"/g, '<script defer')
-          .replace(/ crossorigin/g, '');
+        return html.replace(/<script\b([^>]*)\btype="module"([^>]*)>/gi, (_match, before, after) => {
+          const attrs = `${before}${after}`.replace(/\s+crossorigin(?:="[^"]*")?/gi, '');
+          return `<script defer${attrs}>`;
+        });
       },
     },
   };
@@ -28,7 +28,7 @@ export default defineConfig({
   plugins: [tizenFileProtocolPlugin()],
   build: {
     outDir: 'dist',
-    target: 'es2019',
+    target: 'chrome56',
     assetsDir: 'assets',
     sourcemap: false,
     chunkSizeWarningLimit: 800,

@@ -11,7 +11,7 @@
     <feature name="http://tizen.org/feature/screen.size.normal.1080.1920"/>
     <feature name="http://tizen.org/feature/screen.size.all"/>
     <icon src="icon.png"/>
-    <name>FreeTV IPTV</name>
+    <name>KiaTV</name>
 
     <!-- Erlaubt das Laden von M3U-Playlists, Sender-Logos & HLS-Streams von allen Servern -->
     <access origin="*" subdomains="true"/>

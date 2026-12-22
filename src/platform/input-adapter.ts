@@ -34,8 +34,6 @@ export const TIZEN_REMOTE_KEYS = [
   'MediaPause',
   'MediaPlayPause',
   'MediaStop',
-  'MediaFastForward',
-  'MediaRewind',
   'ColorF0Red',
   'ColorF1Green',
   'ColorF2Yellow',
@@ -50,8 +48,6 @@ export const TIZEN_REMOTE_KEYS = [
   '7',
   '8',
   '9',
-  'Info',
-  'Guide',
 ] as const;
 
 export function registerTizenKeys(win: Record<string, any> = typeof window !== 'undefined' ? window : {}): void {

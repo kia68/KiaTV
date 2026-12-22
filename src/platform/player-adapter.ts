@@ -19,6 +19,7 @@ export class HybridTvPlayer {
   private playSessionId: number = 0;
   private mediaRecoveryCount: number = 0;
   private swapAudioCodecAttempted: boolean = false;
+  private lastStatus: PlayerStatusUpdate = { status: 'idle', activeEngine: 'hls.js' };
   private onStatusChange: (update: PlayerStatusUpdate) => void;
 
   constructor(
@@ -29,6 +30,17 @@ export class HybridTvPlayer {
     this.videoEl = videoEl;
     this.avObjectEl = avObjectEl;
     this.onStatusChange = onStatusChange;
+  }
+
+  private emitStatus(update: PlayerStatusUpdate): void {
+    this.lastStatus = update;
+    this.onStatusChange(update);
+  }
+
+  private setAvPlayTransparentMode(active: boolean): void {
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.classList.toggle('avplay-active', active);
+    }
   }
 
   public getEngineMode(): PlayerEngineMode {
@@ -56,7 +68,7 @@ export class HybridTvPlayer {
     const win = typeof window !== 'undefined' ? (window as any) : ({} as any);
     const hasAvPlay = Boolean(win.webapis?.avplay);
 
-    if (this.engineMode === 'avplay' && hasAvPlay) {
+    if (this.engineMode === 'avplay') {
       this.playWithSamsungAvPlay(url, sessionId);
       return;
     }
@@ -68,11 +80,103 @@ export class HybridTvPlayer {
     if (!this.usingAvPlay && this.videoEl.muted) {
       this.videoEl.muted = false;
       this.videoEl.volume = 1;
+      if (this.lastStatus.status === 'playing' && this.lastStatus.message) {
+        this.emitStatus({
+          status: 'playing',
+          activeEngine: this.lastStatus.activeEngine,
+        });
+      }
     }
+  }
+
+  public stop(): void {
+    this.playSessionId += 1;
+    this.stopInternal();
+    this.emitStatus({
+      status: 'paused',
+      activeEngine: this.usingAvPlay
+        ? 'samsung-avplay'
+        : Hls.isSupported()
+        ? 'hls.js'
+        : 'native-html5',
+      message: 'Wiedergabe gestoppt',
+    });
+  }
+
+  private attemptHtml5Play(
+    engine: 'hls.js' | 'native-html5',
+    sessionId: number,
+    allowAvPlayFallback: boolean,
+    url: string
+  ): void {
+    if (sessionId !== this.playSessionId) return;
+    this.videoEl.muted = false;
+    this.videoEl.volume = 1;
+
+    const playPromise = this.videoEl.play();
+    if (!playPromise || typeof playPromise.then !== 'function') {
+      this.emitStatus({ status: 'playing', activeEngine: engine });
+      return;
+    }
+
+    playPromise
+      .then(() => {
+        if (sessionId !== this.playSessionId) return;
+        this.emitStatus({
+          status: 'playing',
+          activeEngine: engine,
+        });
+      })
+      .catch((err: unknown) => {
+        if (sessionId !== this.playSessionId) return;
+        const errName = err instanceof Error ? err.name : (err as { name?: string })?.name;
+
+        // AbortError passiert beim schnellen Zappen – NICHT stummschalten!
+        if (errName === 'AbortError') return;
+
+        // Nur bei echter Autoplay-Policy (NotAllowedError) stumm starten
+        if (errName === 'NotAllowedError') {
+          this.videoEl.muted = true;
+          this.videoEl
+            .play()
+            .then(() => {
+              if (sessionId !== this.playSessionId) return;
+              this.emitStatus({
+                status: 'playing',
+                activeEngine: engine,
+                message: 'Autoplay stummgeschaltet (OK / Klick für Ton)',
+              });
+            })
+            .catch(() => {
+              if (sessionId !== this.playSessionId) return;
+              this.emitStatus({
+                status: 'paused',
+                activeEngine: engine,
+                message: 'Drücke Play / OK zum Starten',
+              });
+            });
+          return;
+        }
+
+        // Echter Medien-/Codec-Fehler: ggf. AVPlay-Fallback, sonst sauberer Fehler ohne Stummschalten
+        if (allowAvPlayFallback) {
+          this.stopInternal();
+          this.playWithSamsungAvPlay(url, sessionId);
+          return;
+        }
+
+        this.destroyHlsOnly();
+        this.emitStatus({
+          status: 'error',
+          activeEngine: engine,
+          message: 'Stream-Format wird vom Browser nicht unterstützt.',
+        });
+      });
   }
 
   private playWithHtml5Hls(url: string, allowAvPlayFallback: boolean, sessionId: number): void {
     this.usingAvPlay = false;
+    this.setAvPlayTransparentMode(false);
     this.videoEl.style.display = 'block';
     this.videoEl.muted = false;
     this.videoEl.volume = 1;
@@ -80,7 +184,7 @@ export class HybridTvPlayer {
       this.avObjectEl.style.display = 'none';
     }
 
-    this.onStatusChange({
+    this.emitStatus({
       status: 'loading',
       activeEngine: Hls.isSupported() ? 'hls.js' : 'native-html5',
       message: 'Verbinde mit Live-Stream...',
@@ -101,45 +205,7 @@ export class HybridTvPlayer {
       hls.attachMedia(this.videoEl);
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (sessionId !== this.playSessionId) return;
-        this.videoEl.muted = false;
-        this.videoEl.volume = 1;
-        this.videoEl
-          .play()
-          .then(() => {
-            if (sessionId !== this.playSessionId) return;
-            this.onStatusChange({
-              status: 'playing',
-              activeEngine: 'hls.js',
-            });
-          })
-          .catch((err: unknown) => {
-            if (sessionId !== this.playSessionId) return;
-            const errName = err instanceof Error ? err.name : (err as { name?: string })?.name;
-            // AbortError passiert beim schnellen Zappen – NICHT stummschalten!
-            if (errName === 'AbortError') return;
-
-            // Nur bei echter Autoplay-Policy (NotAllowedError) stumm starten
-            this.videoEl.muted = true;
-            this.videoEl
-              .play()
-              .then(() => {
-                if (sessionId !== this.playSessionId) return;
-                this.onStatusChange({
-                  status: 'playing',
-                  activeEngine: 'hls.js',
-                  message: 'Autoplay stummgeschaltet (OK / Klick für Ton)',
-                });
-              })
-              .catch(() => {
-                if (sessionId !== this.playSessionId) return;
-                this.onStatusChange({
-                  status: 'paused',
-                  activeEngine: 'hls.js',
-                  message: 'Drücke Play / OK zum Starten',
-                });
-              });
-          });
+        this.attemptHtml5Play('hls.js', sessionId, allowAvPlayFallback, url);
       });
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -168,7 +234,8 @@ export class HybridTvPlayer {
           return;
         }
 
-        this.onStatusChange({
+        this.destroyHlsOnly();
+        this.emitStatus({
           status: 'error',
           activeEngine: 'hls.js',
           message: 'Stream offline oder durch Server (CORS/Geo) blockiert.',
@@ -180,14 +247,7 @@ export class HybridTvPlayer {
     // Nativer HTML5 HLS-Support (z.B. Safari / Tizen WebKit)
     this.videoEl.src = url;
     this.videoEl.onloadedmetadata = () => {
-      if (sessionId !== this.playSessionId) return;
-      this.videoEl.muted = false;
-      this.videoEl.volume = 1;
-      this.videoEl.play().catch(() => undefined);
-      this.onStatusChange({
-        status: 'playing',
-        activeEngine: 'native-html5',
-      });
+      this.attemptHtml5Play('native-html5', sessionId, allowAvPlayFallback, url);
     };
     this.videoEl.onerror = () => {
       if (sessionId !== this.playSessionId) return;
@@ -196,7 +256,7 @@ export class HybridTvPlayer {
         this.playWithSamsungAvPlay(url, sessionId);
         return;
       }
-      this.onStatusChange({
+      this.emitStatus({
         status: 'error',
         activeEngine: 'native-html5',
         message: 'Stream konnte nicht geladen werden.',
@@ -209,7 +269,9 @@ export class HybridTvPlayer {
     const avplay = win.webapis?.avplay;
 
     if (!avplay) {
-      this.onStatusChange({
+      this.usingAvPlay = false;
+      this.setAvPlayTransparentMode(false);
+      this.emitStatus({
         status: 'error',
         activeEngine: 'samsung-avplay',
         message: 'Samsung AVPlay API ist nur auf einem echten Samsung TV verfügbar.',
@@ -218,25 +280,29 @@ export class HybridTvPlayer {
     }
 
     this.usingAvPlay = true;
+    this.setAvPlayTransparentMode(true);
     this.videoEl.style.display = 'none';
     if (this.avObjectEl) {
       this.avObjectEl.style.display = 'block';
     }
 
-    this.onStatusChange({
+    this.emitStatus({
       status: 'loading',
       activeEngine: 'samsung-avplay',
       message: 'Starte Samsung AVPlay Hardware-Decoder...',
     });
 
     try {
+      const displayWidth = Math.max(1, Number(win.innerWidth) || 1920);
+      const displayHeight = Math.max(1, Number(win.innerHeight) || 1080);
+
       avplay.open(url);
-      avplay.setDisplayRect(0, 0, 1920, 1080);
+      avplay.setDisplayRect(0, 0, displayWidth, displayHeight);
       avplay.setDisplayMethod('PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO');
       avplay.setListener({
         onbufferingstart: () => {
           if (sessionId !== this.playSessionId) return;
-          this.onStatusChange({
+          this.emitStatus({
             status: 'loading',
             activeEngine: 'samsung-avplay',
             message: 'Puffere Live-Stream (AVPlay)...',
@@ -244,14 +310,14 @@ export class HybridTvPlayer {
         },
         onbufferingcomplete: () => {
           if (sessionId !== this.playSessionId) return;
-          this.onStatusChange({
+          this.emitStatus({
             status: 'playing',
             activeEngine: 'samsung-avplay',
           });
         },
         onerror: (errType: string) => {
           if (sessionId !== this.playSessionId) return;
-          this.onStatusChange({
+          this.emitStatus({
             status: 'error',
             activeEngine: 'samsung-avplay',
             message: `AVPlay Fehler: ${errType}`,
@@ -263,14 +329,14 @@ export class HybridTvPlayer {
         () => {
           if (sessionId !== this.playSessionId) return;
           avplay.play();
-          this.onStatusChange({
+          this.emitStatus({
             status: 'playing',
             activeEngine: 'samsung-avplay',
           });
         },
         () => {
           if (sessionId !== this.playSessionId) return;
-          this.onStatusChange({
+          this.emitStatus({
             status: 'error',
             activeEngine: 'samsung-avplay',
             message: 'Stream ist offline oder wird nicht unterstützt.',
@@ -278,7 +344,7 @@ export class HybridTvPlayer {
         }
       );
     } catch (err) {
-      this.onStatusChange({
+      this.emitStatus({
         status: 'error',
         activeEngine: 'samsung-avplay',
         message: `AVPlay Ausnahme: ${err instanceof Error ? err.message : String(err)}`,
@@ -292,29 +358,48 @@ export class HybridTvPlayer {
       const state = win.webapis.avplay.getState();
       if (state === 'PLAYING') {
         win.webapis.avplay.pause();
-        this.onStatusChange({ status: 'paused', activeEngine: 'samsung-avplay' });
-      } else if (state === 'PAUSED') {
+        this.emitStatus({ status: 'paused', activeEngine: 'samsung-avplay' });
+      } else if (state === 'PAUSED' || state === 'READY') {
         win.webapis.avplay.play();
-        this.onStatusChange({ status: 'playing', activeEngine: 'samsung-avplay' });
+        this.emitStatus({ status: 'playing', activeEngine: 'samsung-avplay' });
+      } else if (this.currentUrl) {
+        this.play(this.currentUrl);
       }
       return;
     }
 
     if (this.videoEl.muted) {
       this.videoEl.muted = false;
+      this.videoEl.volume = 1;
     }
 
+    const activeEngine = this.hls ? 'hls.js' : 'native-html5';
+
     if (this.videoEl.paused) {
-      this.videoEl.play().catch(() => undefined);
-      this.onStatusChange({
-        status: 'playing',
-        activeEngine: this.hls ? 'hls.js' : 'native-html5',
-      });
+      const sessionId = this.playSessionId;
+      const playPromise = this.videoEl.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (sessionId !== this.playSessionId) return;
+            this.emitStatus({ status: 'playing', activeEngine });
+          })
+          .catch(() => {
+            if (sessionId !== this.playSessionId) return;
+            this.emitStatus({
+              status: 'paused',
+              activeEngine,
+              message: 'Wiedergabe konnte nicht fortgesetzt werden.',
+            });
+          });
+      } else {
+        this.emitStatus({ status: 'playing', activeEngine });
+      }
     } else {
       this.videoEl.pause();
-      this.onStatusChange({
+      this.emitStatus({
         status: 'paused',
-        activeEngine: this.hls ? 'hls.js' : 'native-html5',
+        activeEngine,
       });
     }
   }
@@ -324,8 +409,8 @@ export class HybridTvPlayer {
     if (this.usingAvPlay && win.webapis?.avplay) {
       try {
         win.webapis.avplay.suspend();
-      } catch {
-        // Ignorieren
+      } catch (err) {
+        void err;
       }
     } else {
       this.videoEl.pause();
@@ -337,7 +422,8 @@ export class HybridTvPlayer {
     if (this.usingAvPlay && win.webapis?.avplay) {
       try {
         win.webapis.avplay.restore();
-      } catch {
+      } catch (err) {
+        void err;
         if (this.currentUrl) this.play(this.currentUrl);
       }
     } else if (this.currentUrl) {
@@ -345,36 +431,43 @@ export class HybridTvPlayer {
     }
   }
 
-  private stopInternal(): void {
+  private destroyHlsOnly(): void {
     if (this.hls) {
       try {
         this.hls.detachMedia();
-      } catch {
-        // Ignorieren
+      } catch (err) {
+        void err;
       }
       this.hls.destroy();
       this.hls = null;
     }
+  }
+
+  private stopInternal(): void {
+    this.destroyHlsOnly();
+    this.setAvPlayTransparentMode(false);
     try {
       this.videoEl.onloadedmetadata = null;
       this.videoEl.onerror = null;
       this.videoEl.pause();
       this.videoEl.removeAttribute('src');
       this.videoEl.load();
-    } catch {
-      // In JSDOM / manchen Browsern nicht implementiert
+    } catch (err) {
+      void err;
     }
 
     const win = typeof window !== 'undefined' ? (window as any) : ({} as any);
     if (win.webapis?.avplay) {
       try {
         const state = win.webapis.avplay.getState();
-        if (state !== 'NONE' && state !== 'IDLE') {
+        if (state === 'PLAYING' || state === 'PAUSED' || state === 'READY') {
           win.webapis.avplay.stop();
+        }
+        if (state !== 'NONE') {
           win.webapis.avplay.close();
         }
-      } catch {
-        // Ignorieren
+      } catch (err) {
+        void err;
       }
     }
   }

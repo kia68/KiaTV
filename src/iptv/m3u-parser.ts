@@ -193,7 +193,11 @@ export function parseM3uPlaylist(m3uContent: string): IptvChannel[] {
       const language = extractAttribute(line, 'tvg-language');
 
       pendingMeta = {
-        id: tvgId || cleanName.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-'),
+        id:
+          tvgId ||
+          cleanName
+            .toLowerCase()
+            .replace(/[^a-z0-9\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u0590-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF\u4E00-\u9FFF]+/g, '-'),
         name: cleanName,
         logo: /^https?:\/\//i.test(logo) ? logo : '',
         rawGroup,
@@ -247,7 +251,9 @@ export function mergeChannels(...channelLists: IptvChannel[][]): IptvChannel[] {
 
   for (const list of channelLists) {
     for (const ch of list) {
-      const nameKey = ch.name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      const nameKey = ch.name
+        .toLowerCase()
+        .replace(/[^a-z0-9\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u0590-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF\u4E00-\u9FFF]/g, '');
       if (seenUrls.has(ch.url) || (nameKey && seenNames.has(nameKey))) {
         continue;
       }
@@ -269,24 +275,30 @@ export function mergeChannels(...channelLists: IptvChannel[][]): IptvChannel[] {
 export function buildCategories(
   channels: IptvChannel[],
   favoriteIds: Set<string>,
-  recentIds: string[]
+  recentIds: string[],
+  excludedUrls?: Set<string>
 ): IptvCategory[] {
+  const visibleChannels =
+    excludedUrls && excludedUrls.size > 0
+      ? channels.filter((c) => !excludedUrls.has(c.url))
+      : channels;
+
   const counts = new Map<string, number>();
 
-  for (const ch of channels) {
+  for (const ch of visibleChannels) {
     counts.set(ch.category, (counts.get(ch.category) ?? 0) + 1);
   }
 
-  const favCount = channels.filter((c) => favoriteIds.has(c.url) || favoriteIds.has(c.id)).length;
+  const favCount = visibleChannels.filter((c) => favoriteIds.has(c.url) || favoriteIds.has(c.id)).length;
   const recentSet = new Set(recentIds);
-  const recentCount = channels.filter((c) => recentSet.has(c.url) || recentSet.has(c.id)).length;
+  const recentCount = visibleChannels.filter((c) => recentSet.has(c.url) || recentSet.has(c.id)).length;
 
   const categories: IptvCategory[] = [
     {
       id: 'all',
       name: CATEGORY_DEFINITIONS.all.name,
       icon: CATEGORY_DEFINITIONS.all.icon,
-      count: channels.length,
+      count: visibleChannels.length,
     },
     {
       id: 'favorites',
@@ -331,23 +343,29 @@ export function filterChannels(
   categoryId: string,
   searchQuery: string,
   favoriteUrls: Set<string>,
-  recentUrls: string[]
+  recentUrls: string[],
+  excludedUrls?: Set<string>
 ): IptvChannel[] {
+  const activePool =
+    excludedUrls && excludedUrls.size > 0
+      ? channels.filter((c) => !excludedUrls.has(c.url))
+      : channels;
+
   let base: IptvChannel[];
 
   if (categoryId === 'all') {
-    base = channels;
+    base = activePool;
   } else if (categoryId === 'favorites') {
-    base = channels.filter((c) => favoriteUrls.has(c.url) || favoriteUrls.has(c.id));
+    base = activePool.filter((c) => favoriteUrls.has(c.url) || favoriteUrls.has(c.id));
   } else if (categoryId === 'recent') {
     const byKey = new Map<string, IptvChannel>();
-    for (const c of channels) {
+    for (const c of activePool) {
       byKey.set(c.url, c);
       byKey.set(c.id, c);
     }
     base = recentUrls.map((u) => byKey.get(u)).filter((c): c is IptvChannel => Boolean(c));
   } else {
-    base = channels.filter((c) => c.category === categoryId);
+    base = activePool.filter((c) => c.category === categoryId);
   }
 
   const q = searchQuery.trim().toLowerCase();

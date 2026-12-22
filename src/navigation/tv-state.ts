@@ -15,6 +15,9 @@ export interface TvAppState {
   filteredChannels: IptvChannel[];
   favoriteUrls: Set<string>;
   recentUrls: string[];
+  offlineUrls: Set<string>;
+  hideOfflineChannels: boolean;
+  streamCheckProgress: { checked: number; total: number } | null;
 
   activePresetId: string;
   focusedPresetIndex: number;
@@ -59,6 +62,9 @@ export function createInitialTvState(
     filteredChannels,
     favoriteUrls,
     recentUrls,
+    offlineUrls: new Set<string>(),
+    hideOfflineChannels: true,
+    streamCheckProgress: null,
     activePresetId: presetId,
     focusedPresetIndex: presetIdx,
     activeCategoryId: 'all',
@@ -79,7 +85,22 @@ export function createInitialTvState(
 }
 
 export function recomputeDerivedData(state: TvAppState): void {
-  state.categories = buildCategories(state.allChannels, state.favoriteUrls, state.recentUrls);
+  // Sicherheitsnetz für TV-Fernbedienung: niemals alle Sender komplett ausblenden (Dead-End verhindern)
+  if (
+    state.hideOfflineChannels &&
+    state.allChannels.length > 0 &&
+    state.allChannels.every((c) => state.offlineUrls.has(c.url))
+  ) {
+    state.hideOfflineChannels = false;
+  }
+
+  const excludedUrls = state.hideOfflineChannels ? state.offlineUrls : undefined;
+  state.categories = buildCategories(
+    state.allChannels,
+    state.favoriteUrls,
+    state.recentUrls,
+    excludedUrls
+  );
   const catExists = state.categories.some((c) => c.id === state.activeCategoryId);
   if (!catExists) {
     state.activeCategoryId = 'all';
@@ -96,7 +117,8 @@ export function recomputeDerivedData(state: TvAppState): void {
     state.activeCategoryId,
     state.searchQuery,
     state.favoriteUrls,
-    state.recentUrls
+    state.recentUrls,
+    excludedUrls
   );
 
   if (state.focusedChannelIndex >= state.filteredChannels.length) {
@@ -118,6 +140,7 @@ export interface TvCommandEffects {
   toggleFavoriteChannel?: IptvChannel;
   cyclePlayerEngine?: boolean;
   togglePlayPause?: boolean;
+  stopPlayback?: boolean;
   exitApp?: boolean;
   scheduleNumericJump?: boolean;
   focusSearchElement?: boolean;
@@ -134,69 +157,12 @@ export function reduceTvAction(state: TvAppState, action: TvKeyAction): TvComman
     return effects;
   }
 
-  // Zifferntasten (0-9) für direkte Kanalwahl
-  const digit = extractDigitFromAction(action);
-  if (digit !== null && state.focusZone !== 'exit-modal' && state.focusZone !== 'custom-url-modal') {
-    if (state.numericBuffer.length < 4) {
-      state.numericBuffer += String(digit);
-      effects.scheduleNumericJump = true;
-    }
-    return effects;
-  }
-
-  // Farbtasten funktionieren global (außer in Modals)
-  if (state.focusZone !== 'exit-modal' && state.focusZone !== 'custom-url-modal') {
-    if (action === 'GREEN') {
-      state.isSidebarOpen = !state.isSidebarOpen;
-      return effects;
-    }
-    if (action === 'YELLOW') {
-      const targetChannel =
-        state.isSidebarOpen && state.focusZone === 'channels'
-          ? state.filteredChannels[state.focusedChannelIndex] ?? state.activeChannel
-          : state.activeChannel;
-      if (targetChannel) {
-        effects.toggleFavoriteChannel = targetChannel;
-      }
-      return effects;
-    }
-    if (action === 'BLUE') {
-      effects.cyclePlayerEngine = true;
-      return effects;
-    }
-    if (action === 'RED') {
-      state.isSidebarOpen = true;
-      state.focusZone = 'presets';
-      return effects;
-    }
-  }
-
-  // Channel Up / Down Zapping (jederzeit möglich)
-  if (action === 'CHANNEL_UP' || action === 'CHANNEL_DOWN') {
-    const list = state.filteredChannels.length > 0 ? state.filteredChannels : state.allChannels;
-    if (list.length === 0) return effects;
-
-    const currentIdx = state.activeChannel
-      ? list.findIndex((c) => c.url === state.activeChannel?.url)
-      : 0;
-    const delta = action === 'CHANNEL_UP' ? 1 : -1;
-    const nextIdx = (Math.max(0, currentIdx) + delta + list.length) % list.length;
-    const nextChannel = list[nextIdx];
-    state.focusedChannelIndex = nextIdx;
-    state.activeChannel = nextChannel;
-    effects.playChannel = nextChannel;
-    return effects;
-  }
-
-  if (action === 'PLAY' || action === 'PAUSE' || action === 'PLAY_PAUSE') {
-    effects.togglePlayPause = true;
-    return effects;
-  }
-
-  // 1. Exit-Bestätigungs-Modal
+  // 1. Exit-Bestätigungs-Modal (isoliert vor Zapping / Medientasten / Ziffern)
   if (state.focusZone === 'exit-modal') {
-    if (action === 'LEFT' || action === 'RIGHT') {
-      state.exitModalConfirmFocused = !state.exitModalConfirmFocused;
+    if (action === 'LEFT') {
+      state.exitModalConfirmFocused = false;
+    } else if (action === 'RIGHT') {
+      state.exitModalConfirmFocused = true;
     } else if (action === 'BACK') {
       state.focusZone = state.previousFocusZone;
     } else if (action === 'ENTER') {
@@ -209,14 +175,16 @@ export function reduceTvAction(state: TvAppState, action: TvKeyAction): TvComman
     return effects;
   }
 
-  // 2. Custom-M3U-URL Modal
+  // 2. Custom-M3U-URL Modal (isoliert vor Zapping / Medientasten / Ziffern)
   if (state.focusZone === 'custom-url-modal') {
     if (action === 'BACK') {
       state.focusZone = 'presets';
       return effects;
     }
     if (action === 'DOWN') {
-      state.customUrlModalFocus = 'save';
+      if (state.customUrlModalFocus === 'input') {
+        state.customUrlModalFocus = 'save';
+      }
     } else if (action === 'UP') {
       state.customUrlModalFocus = 'input';
     } else if (action === 'LEFT') {
@@ -233,6 +201,75 @@ export function reduceTvAction(state: TvAppState, action: TvKeyAction): TvComman
         state.focusZone = 'presets';
       }
     }
+    return effects;
+  }
+
+  // Zifferntasten (0-9) für direkte Kanalwahl
+  const digit = extractDigitFromAction(action);
+  if (digit !== null) {
+    if (state.numericBuffer.length < 4) {
+      state.numericBuffer += String(digit);
+      effects.scheduleNumericJump = true;
+    }
+    return effects;
+  }
+
+  // Farbtasten funktionieren global (außer in Modals)
+  if (action === 'GREEN') {
+    state.isSidebarOpen = !state.isSidebarOpen;
+    return effects;
+  }
+  if (action === 'YELLOW') {
+    const targetChannel =
+      state.isSidebarOpen && state.focusZone === 'channels'
+        ? state.filteredChannels[state.focusedChannelIndex] ?? state.activeChannel
+        : state.activeChannel;
+    if (targetChannel) {
+      effects.toggleFavoriteChannel = targetChannel;
+    }
+    return effects;
+  }
+  if (action === 'BLUE') {
+    effects.cyclePlayerEngine = true;
+    return effects;
+  }
+  if (action === 'RED') {
+    state.isSidebarOpen = true;
+    state.focusZone = 'presets';
+    return effects;
+  }
+
+  // Channel Up / Down Zapping (in "Zuletzt gesehen" über allChannels zappen, um 2-Sender-Schleife zu vermeiden)
+  if (action === 'CHANNEL_UP' || action === 'CHANNEL_DOWN') {
+    const useAllList = state.activeCategoryId === 'recent' || state.filteredChannels.length === 0;
+    const rawList = useAllList ? state.allChannels : state.filteredChannels;
+    const list =
+      state.hideOfflineChannels && state.offlineUrls.size > 0
+        ? rawList.filter((c) => !state.offlineUrls.has(c.url))
+        : rawList;
+    if (list.length === 0) return effects;
+
+    const currentIdx = state.activeChannel
+      ? list.findIndex((c) => c.url === state.activeChannel?.url)
+      : 0;
+    const delta = action === 'CHANNEL_UP' ? 1 : -1;
+    const nextIdx = (Math.max(0, currentIdx) + delta + list.length) % list.length;
+    const nextChannel = list[nextIdx];
+    if (!useAllList) {
+      state.focusedChannelIndex = nextIdx;
+    }
+    state.activeChannel = nextChannel;
+    effects.playChannel = nextChannel;
+    return effects;
+  }
+
+  if (action === 'PLAY' || action === 'PAUSE' || action === 'PLAY_PAUSE') {
+    effects.togglePlayPause = true;
+    return effects;
+  }
+
+  if (action === 'STOP') {
+    effects.stopPlayback = true;
     return effects;
   }
 
