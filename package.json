@@ -1,0 +1,27 @@
+{
+  "name": "samsung-tizen-iptv",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Categorized Free-TV IPTV App for Samsung Tizen TV (.wgt), Android TV & Amazon Fire TV (.apk)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run",
+    "package:tizen": "npm run build && tizen package -t wgt -- ./dist"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.17"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.10",
+    "vitest": "^2.1.4"
+  },
+  "optionalDependencies": {
+    "@rollup/rollup-darwin-arm64": "^4.64.7"
+  }
+}

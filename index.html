@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FreeTV IPTV — Samsung Tizen &amp; Android TV</title>
+  <script>
+    // Lädt Samsung Product API ($WEBAPIS) nur, wenn wir auf einem echten Samsung Tizen TV laufen
+    (function () {
+      if (typeof window !== 'undefined' && (window.tizen || navigator.userAgent.indexOf('Tizen') !== -1)) {
+        var s = document.createElement('script');
+        s.src = '$WEBAPIS/webapis/webapis.js';
+        s.async = false;
+        document.head.appendChild(s);
+      }
+    })();
+  </script>
+</head>
+<body>
+  <!-- Hintergrund-Video-Layer (HTML5 HLS.js + Samsung AVPlay Hardware-Object) -->
+  <div id="video-stage" class="video-stage">
+    <video id="html5-player" class="html5-player" playsinline autoplay></video>
+    <object id="av-player" type="application/avplayer" class="av-player" style="display: none;"></object>
+  </div>
+
+  <!-- 10-Foot Smart TV UI Overlay -->
+  <div id="app" class="tv-app-root"></div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
